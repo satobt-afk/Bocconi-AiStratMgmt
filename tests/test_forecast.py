@@ -84,3 +84,34 @@ def test_can_afford_rejects_bad_input(conn):
         can_afford(conn, USER, 0, "travel")
     with pytest.raises(ValueError):
         can_afford(conn, USER, 10, "casino")
+
+
+def test_first_week_uses_last_months_pace(conn):
+    # On 2 December, one big day (an 80 € dinner) must not be multiplied by 30.
+    # November's day-to-day spending: 100 € over 30 days.
+    add_expense(conn, USER, 80, "restaurant", "2026-12-02")
+
+    forecast = forecast_month_end(conn, USER, today=date(2026, 12, 2))
+
+    assert forecast["daily_average"] == pytest.approx(3.33, abs=0.01)
+    assert forecast["expected_additional_spending"] == 96.67  # 100/30 € a day × 29 days
+    assert forecast["projected_total"] == 176.67
+
+
+def test_first_week_without_history_keeps_current_pace():
+    conn = new_db()
+    set_budget(conn, USER, "groceries", 150)
+    add_expense(conn, USER, 20, "groceries", "2026-12-02")
+
+    forecast = forecast_month_end(conn, USER, today=date(2026, 12, 2))
+
+    assert forecast["daily_average"] == 10
+    assert forecast["expected_additional_spending"] == 290
+
+
+def test_from_day_seven_this_months_pace_is_used(conn):
+    add_expense(conn, USER, 70, "groceries", "2026-12-07")
+
+    forecast = forecast_month_end(conn, USER, today=date(2026, 12, 7))
+
+    assert forecast["daily_average"] == 10

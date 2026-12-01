@@ -8,7 +8,7 @@ All sums are done in integer cents, then converted to euros.
 
 import calendar
 import sqlite3
-from datetime import date
+from datetime import date, timedelta
 from typing import Dict, List, Optional
 
 from backend.transactions import CATEGORIES, Amount, check_category, check_month, to_cents, to_euros
@@ -97,6 +97,8 @@ def _fmt(cents: int) -> str:
 
 # Paid once a month: not used to estimate the daily spending pace.
 FIXED_CATEGORIES = ("rent",)
+# Before this day of the month, the forecast uses last month's day-to-day pace.
+EARLY_MONTH_DAYS = 7
 
 
 def forecast_month_end(conn: sqlite3.Connection, user_id: str, today: Optional[date] = None) -> dict:
@@ -104,6 +106,8 @@ def forecast_month_end(conn: sqlite3.Connection, user_id: str, today: Optional[d
 
     Day-to-day spending (everything except fixed costs like rent) is averaged
     over the days elapsed, today included, then extended to the days still to come.
+    In the first week, a few days say little (one dinner on the 1st would be
+    multiplied by 30), so last month's pace is used when there is one.
     """
     today = today or date.today()
     month = today.strftime("%Y-%m")
@@ -113,6 +117,12 @@ def forecast_month_end(conn: sqlite3.Connection, user_id: str, today: Optional[d
     total_spent = sum(spent.values())
     variable_spent = sum(c for cat, c in spent.items() if cat not in FIXED_CATEGORIES)
     daily_cents = variable_spent / today.day
+    if today.day < EARLY_MONTH_DAYS:
+        previous = today.replace(day=1) - timedelta(days=1)
+        previous_spent = _spent_cents_by_category(conn, user_id, previous.strftime("%Y-%m"))
+        previous_variable = sum(c for cat, c in previous_spent.items() if cat not in FIXED_CATEGORIES)
+        if previous_variable:
+            daily_cents = previous_variable / previous.day
     days_to_come = _days_left(month, today) - 1
     expected_cents = round(daily_cents * days_to_come)
     projected_cents = total_spent + expected_cents
